@@ -43,7 +43,7 @@ DEFAULT_SERVER = "cfx.re/join/8em75zb"  # 兔色休閒 RP online
 SPAM_INTERVAL_SECONDS = 0.45
 DEFAULT_INTERVAL_SECONDS = 3.0
 KEY_HOLD_SECONDS = 0.08
-APP_VERSION = "2026.12.26.4"
+APP_VERSION = "2026.12.26.6"
 UPDATE_URL = "https://raw.githubusercontent.com/aa0966817150-commits/shrimp-launcher/main/shrimp_launcher.py"
 # ======================
 
@@ -423,6 +423,9 @@ def post_key_to_fivem(key: str) -> bool:
         return False
 
 
+worker_state = {"last_ad_at": 0.0}
+
+
 def worker() -> None:
     next_press_at = 0.0
     previous_mode = None
@@ -436,10 +439,24 @@ def worker() -> None:
 
         if mode is not None and now >= next_press_at:
             if is_fivem_focused():
+                if status_text.startswith("⏸ 切視窗暫停中"):
+                    set_status("▶ 已切回 FiveM，繼續自動釣蝦")
                 press_e()
+                # 每30秒自動按 A、D 左右動一下，避免站太久被踢
+                if now - worker_state.get("last_ad_at", 0) > 30:
+                    worker_state["last_ad_at"] = now
+                    pydirectinput.keyDown("a")
+                    time.sleep(0.3)
+                    pydirectinput.keyUp("a")
+                    pydirectinput.keyDown("d")
+                    time.sleep(0.3)
+                    pydirectinput.keyUp("d")
             else:
-                # 切到其他視窗：背景送 E 到 FiveM 繼續釣，不干擾打字
-                post_key_to_fivem("e")
+                # FiveM 不接受背景按鍵：切視窗就暫停，不干擾打字，
+                # 切回遊戲自動繼續。畫面上寫清楚，不讓人以為還在釣。
+                if not status_text.startswith("⏸ 切視窗暫停中"):
+                    set_status("⏸ 切視窗暫停中：遊戲不接受背景按鍵，"
+                               "切回 FiveM 會自動繼續釣")
             interval = SPAM_INTERVAL_SECONDS if mode == "spam" else learned_interval
             next_press_at = time.monotonic() + interval
 
