@@ -43,7 +43,7 @@ DEFAULT_SERVER = "cfx.re/join/8em75zb"  # 兔色休閒 RP online
 SPAM_INTERVAL_SECONDS = 0.45
 DEFAULT_INTERVAL_SECONDS = 3.0
 KEY_HOLD_SECONDS = 0.08
-APP_VERSION = "2026.12.26.1"
+APP_VERSION = "2026.12.26.2"
 UPDATE_URL = "https://raw.githubusercontent.com/aa0966817150-commits/shrimp-launcher/main/shrimp_launcher.py"
 # ======================
 
@@ -397,7 +397,7 @@ def post_key_to_fivem(key: str) -> bool:
         return False
     try:
         import ctypes
-        vk = {"e": 0x45, "1": 0x31, "2": 0x32}.get(key.lower())
+        vk = {"e": 0x45, "1": 0x31, "2": 0x32, "enter": 0x0D}.get(key.lower())
         if vk is None:
             return False
         scan = ctypes.windll.user32.MapVirtualKeyW(vk, 0)
@@ -992,6 +992,33 @@ def show_main_window(username: str, server: str = "") -> None:
                 tmp.replace(tessdata / f"{lang}.traineddata")
         return pytesseract, ImageGrab, f'--tessdata-dir "{tessdata}"'
 
+    def send_backend_message(text: str) -> None:
+        """傳一則訊息到 Discord 後台（有同意分享才傳）。"""
+        def _send() -> None:
+            try:
+                base = Path(__file__).resolve().parent
+                url = (base / "backend_url.txt").read_text(encoding="utf-8").strip()
+                config = json.loads((base / "backend_config.json").read_text(encoding="utf-8"))
+                if "discord.com/api/webhooks" not in url or not config.get("share"):
+                    return
+                payload = json.dumps({"content": text}).encode("utf-8")
+                request = urllib.request.Request(
+                    url, data=payload,
+                    headers={"Content-Type": "application/json",
+                             "User-Agent": "Mozilla/5.0"})
+                urllib.request.urlopen(request, timeout=10).read()
+            except Exception:
+                pass
+        threading.Thread(target=_send, daemon=True).start()
+
+    def backend_name() -> str:
+        try:
+            base = Path(__file__).resolve().parent
+            return json.loads((base / "backend_config.json").read_text(
+                encoding="utf-8")).get("name", username)
+        except Exception:
+            return username
+
     def auto_calc_loop() -> None:
         try:
             pytesseract, ImageGrab, ocr_config = prepare_ocr()
@@ -1024,8 +1051,26 @@ def show_main_window(username: str, server: str = "") -> None:
                         auto_counts[species] += 1
                         auto_state["last_seen"][species] = now
                         changed = True
+                        if species == "彩金魚":
+                            total_now = sum(auto_counts[n] * auto_prices[n]
+                                            for n in auto_counts)
+                            send_backend_message(
+                                f"🎉 **{backend_name()}** 釣到彩金魚了！"
+                                f"目前彩金魚 {auto_counts['彩金魚']}隻｜"
+                                f"總價值 ${total_now:,}｜v{APP_VERSION}")
+                            set_status("🎉 釣到彩金魚了！已通知後台")
                 if changed:
                     root.after(0, render_auto_counts)
+                disconnect_words = ("連線中斷", "重新連接", "重新連線",
+                                    "disconnected", "connection lost")
+                if any(word in text.lower() for word in disconnect_words):
+                    if now - auto_state.get("last_reconnect", 0) > 60:
+                        auto_state["last_reconnect"] = now
+                        set_status("🔄 偵測到斷線，正在自動重連…")
+                        if is_fivem_focused():
+                            pydirectinput.press("enter")
+                        else:
+                            post_key_to_fivem("enter")
             except Exception as exc:
                 auto_state["running"] = False
                 root.after(0, lambda: auto_label.config(
@@ -1050,6 +1095,63 @@ def show_main_window(username: str, server: str = "") -> None:
 
     NeonButton(right, "🦐 開始釣蝦，自動幫我算", toggle_auto_calc, style="primary").pack(fill="x", pady=(0, 8))
     auto_label.pack(anchor="w")
+
+    # ----- 賭蝦1小時倒數 -----
+    bet_state = {"running": False, "start_at": 0.0, "start_total": 0}
+    bet_label = ttk.Label(right, text="賭蝦倒數：尚未開始", wraplength=370,
+                          justify="left", foreground="#22d3ee")
+
+    def current_total() -> int:
+        return sum(auto_counts[n] * auto_prices[n] for n in auto_counts)
+
+    def update_bet_countdown() -> None:
+        if not bet_state["running"]:
+            return
+        elapsed = time.monotonic() - bet_state["start_at"]
+        remaining = 3600 - elapsed
+        earned = current_total() - bet_state["start_total"]
+        need = max(0, 50_000_000 - earned)
+        if remaining <= 0:
+            bet_state["running"] = False
+            result = "贏了" if earned > 50_000_000 else "輸了"
+            bet_label.config(
+                text=f"⏰ 賭蝦1小時結束：這小時釣到 ${earned:,}，{result}"
+                     f"（賺賠 ${earned - 50_000_000:+,}）")
+            send_backend_message(
+                f"⏰ **{backend_name()}** 賭蝦1小時結束｜釣到 ${earned:,}｜"
+                f"{result}｜賺賠 ${earned - 50_000_000:+,}｜v{APP_VERSION}")
+            return
+        minutes, seconds = divmod(int(remaining), 60)
+        bet_label.config(
+            text=f"⏳ 賭蝦倒數：剩 {minutes}分{seconds:02d}秒｜"
+                 f"這小時已釣 ${earned:,}｜還差 ${need:,} 回本")
+        root.after(1000, update_bet_countdown)
+
+    def toggle_bet_countdown() -> None:
+        if bet_state["running"]:
+            bet_state["running"] = False
+            bet_label.config(text="賭蝦倒數：已停止")
+            return
+        bet_state.update(running=True, start_at=time.monotonic(),
+                         start_total=current_total())
+        set_status("⏳ 賭蝦1小時倒數開始，下注後這小時釣的才算")
+        update_bet_countdown()
+
+    NeonButton(right, "⏳ 開始賭蝦1小時倒數", toggle_bet_countdown).pack(fill="x", pady=(10, 4))
+    bet_label.pack(anchor="w")
+
+    # ----- 朋友排行榜成績 -----
+    def send_leaderboard_score() -> None:
+        total = current_total()
+        send_backend_message(
+            f"🏆 排行榜成績｜**{backend_name()}**｜"
+            f"七彩龍蝦 {auto_counts['七彩龍蝦']}隻｜"
+            f"帝王蟹 {auto_counts['帝王蟹']}隻｜"
+            f"彩金魚 {auto_counts['彩金魚']}隻｜"
+            f"總價值 ${total:,}｜v{APP_VERSION}")
+        set_status("🏆 已把排行榜成績傳到後台")
+
+    NeonButton(right, "🏆 傳排行榜成績到後台", send_leaderboard_score).pack(fill="x", pady=(10, 0))
 
     # 程式一打開就自動開始計算，不用按按鈕（只計算，不自動按 E）
     def auto_start_counting() -> None:
@@ -1179,7 +1281,25 @@ def show_main_window(username: str, server: str = "") -> None:
     keyboard.add_hotkey("f9", stop_all)
     keyboard.on_press_key("e", on_e_pressed)
 
+    def reconnect_monitor() -> None:
+        missing_checks = 0
+        while not should_exit:
+            time.sleep(15)
+            if mode is None:
+                missing_checks = 0
+                continue
+            if find_fivem_hwnd() is None:
+                missing_checks += 1
+                if missing_checks >= 2:
+                    missing_checks = 0
+                    set_status("🔄 FiveM 不見了，正在自動重新連回伺服器…")
+                    launch_fivem(DEFAULT_SERVER)
+                    time.sleep(60)
+            else:
+                missing_checks = 0
+
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=reconnect_monitor, daemon=True).start()
     auto_refresh_player_count()
     root.protocol("WM_DELETE_WINDOW", on_close)
     refresh_status()
