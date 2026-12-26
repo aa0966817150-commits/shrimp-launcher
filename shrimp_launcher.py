@@ -43,7 +43,7 @@ DEFAULT_SERVER = "cfx.re/join/8em75zb"  # 兔色休閒 RP online
 SPAM_INTERVAL_SECONDS = 0.45
 DEFAULT_INTERVAL_SECONDS = 3.0
 KEY_HOLD_SECONDS = 0.08
-APP_VERSION = "2026.12.26.3"
+APP_VERSION = "2026.12.26.4"
 UPDATE_URL = "https://raw.githubusercontent.com/aa0966817150-commits/shrimp-launcher/main/shrimp_launcher.py"
 # ======================
 
@@ -355,8 +355,8 @@ def is_fivem_focused() -> bool:
         return False
 
 
-def find_fivem_hwnd():
-    """找到 FiveM 遊戲視窗（切到其他視窗時用來背景送按鍵）。"""
+def find_fivem_hwnds():
+    """找出所有 FiveM/GTA 視窗，大的排前面（遊戲本體通常最大）。"""
     try:
         import ctypes
         from ctypes import wintypes
@@ -377,23 +377,33 @@ def find_fivem_hwnd():
                         process, 0, buffer, ctypes.byref(size)):
                     exe_name = buffer.value.lower().rsplit("\\", 1)[-1]
                     if exe_name.startswith("fivem") or exe_name == "gta5.exe":
-                        found.append(hwnd)
-                        return False
+                        rect = wintypes.RECT()
+                        ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect))
+                        area = max(0, rect.right - rect.left) * max(0, rect.bottom - rect.top)
+                        # GTA 本體優先，其次面積大的視窗
+                        priority = 2 if "gtaprocess" in exe_name or exe_name == "gta5.exe" else 1
+                        found.append((priority, area, hwnd))
             finally:
                 ctypes.windll.kernel32.CloseHandle(process)
             return True
 
         enum_proc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
         ctypes.windll.user32.EnumWindows(enum_proc(callback), 0)
-        return found[0] if found else None
+        found.sort(reverse=True)
+        return [hwnd for _priority, _area, hwnd in found]
     except Exception:
-        return None
+        return []
+
+
+def find_fivem_hwnd():
+    hwnds = find_fivem_hwnds()
+    return hwnds[0] if hwnds else None
 
 
 def post_key_to_fivem(key: str) -> bool:
-    """把按鍵直接送到 FiveM 視窗，不影響目前打字的視窗。"""
-    hwnd = find_fivem_hwnd()
-    if not hwnd:
+    """把按鍵送到所有 FiveM/GTA 視窗，不影響目前打字的視窗。"""
+    hwnds = find_fivem_hwnds()
+    if not hwnds:
         return False
     try:
         import ctypes
@@ -403,9 +413,11 @@ def post_key_to_fivem(key: str) -> bool:
         scan = ctypes.windll.user32.MapVirtualKeyW(vk, 0)
         lparam_down = 1 | (scan << 16)
         lparam_up = 1 | (scan << 16) | (1 << 30) | (1 << 31)
-        ctypes.windll.user32.PostMessageW(hwnd, 0x0100, vk, lparam_down)  # WM_KEYDOWN
+        for hwnd in hwnds[:4]:
+            ctypes.windll.user32.PostMessageW(hwnd, 0x0100, vk, lparam_down)
         time.sleep(KEY_HOLD_SECONDS)
-        ctypes.windll.user32.PostMessageW(hwnd, 0x0101, vk, lparam_up)    # WM_KEYUP
+        for hwnd in hwnds[:4]:
+            ctypes.windll.user32.PostMessageW(hwnd, 0x0101, vk, lparam_up)
         return True
     except Exception:
         return False
