@@ -43,7 +43,7 @@ DEFAULT_SERVER = "cfx.re/join/8em75zb"  # 兔色休閒 RP online
 SPAM_INTERVAL_SECONDS = 0.45
 DEFAULT_INTERVAL_SECONDS = 3.0
 KEY_HOLD_SECONDS = 0.08
-APP_VERSION = "2026.12.26.2"
+APP_VERSION = "2026.12.26.3"
 UPDATE_URL = "https://raw.githubusercontent.com/aa0966817150-commits/shrimp-launcher/main/shrimp_launcher.py"
 # ======================
 
@@ -501,7 +501,7 @@ def show_main_window(username: str, server: str = "") -> None:
     root = tk.Tk()
     apply_dark_theme(root)
     root.title(f"{username} 的釣蝦自動腳本 v{APP_VERSION}")
-    root.geometry("1200x620")
+    root.geometry("1200x760")
     root.resizable(False, False)
 
     frame = ttk.Frame(root, padding=20)
